@@ -1,0 +1,23 @@
+{
+  "name": "poltergeist-tidy-puzzle",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "3D vertical-first furniture rearranging puzzle game with ghost skins, apartment themes, and hybrid monetization.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@dimforge/rapier2d-compat": "^0.21.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}
