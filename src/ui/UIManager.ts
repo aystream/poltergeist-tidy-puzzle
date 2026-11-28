@@ -16,6 +16,15 @@ import { LocalSandboxAdapter } from '../platform/PlatformAdapter';
 import { GameStore } from '../state/GameStore';
 import { BoosterType, GameSnapshot, LevelDef } from '../types';
 import {
+  ActiveModal,
+  isShopTab,
+  resolveModalAfterClose,
+  resolveModalOnSnapshot,
+  resolveModalOnVictory,
+  ShopTab,
+  shouldOpenBoosterShop,
+} from './modalFlow';
+import {
   ICON_AUTO_MAGNET,
   ICON_CLOSE,
   ICON_COIN,
@@ -42,9 +51,6 @@ import {
   renderGhostSkinPreviewSvg,
   renderThemePreviewSvg,
 } from './svgArt';
-
-type ShopTab = 'skins' | 'themes' | 'furniture' | 'boosters';
-type ActiveModal = 'none' | 'shop' | 'levels' | 'victory' | 'help';
 
 function renderStarsHtml(count: number): string {
   let out = '';
@@ -129,12 +135,17 @@ export class UIManager {
       onSnapshot: (snap, lvl) => {
         this.lastSnapshot = snap;
         this.lastLevel = lvl;
+        const transition = resolveModalOnSnapshot(this.activeModal, snap.phase);
+        if (transition.clearVictory) {
+          this.lastVictory = null;
+        }
+        this.activeModal = transition.activeModal;
         this.render();
       },
       onToast: (msg, tone) => this.showToast(msg, tone),
       onVictory: (res) => {
         this.lastVictory = { ...res, doubled: false };
-        this.activeModal = 'victory';
+        this.activeModal = resolveModalOnVictory(this.activeModal);
         this.render();
         const save = this.store.getState();
         if (!save.noAds && save.levelsCompletedCount >= 3 && save.levelsCompletedCount % 3 === 0) {
@@ -686,7 +697,7 @@ export class UIManager {
 
             ${
               canBuySkin
-                ? `<button class="btn btn-secondary" data-action="open-shop">${ICON_SHOP} ${dict.shopNewItemHint}</button>`
+                ? `<button class="btn btn-secondary" data-action="open-shop" data-tab="skins" data-testid="victory-open-shop">${ICON_SHOP} ${dict.shopNewItemHint}</button>`
                 : ''
             }
 
@@ -748,12 +759,19 @@ export class UIManager {
     `;
   }
 
+  private closeActiveModal(): void {
+    this.activeModal = resolveModalAfterClose(
+      this.lastSnapshot.phase,
+      this.lastVictory !== null
+    );
+    this.render();
+  }
+
   private bindActions(scope: HTMLElement): void {
     const backdrop = scope.querySelector('[data-modal-backdrop="true"]');
     backdrop?.addEventListener('click', (e) => {
       if (e.target === backdrop) {
-        this.activeModal = 'none';
-        this.render();
+        this.closeActiveModal();
       }
     });
 
@@ -800,6 +818,9 @@ export class UIManager {
       }
       case 'open-shop': {
         this.controller.sound.playButton();
+        if (isShopTab(dataset.tab)) {
+          this.activeShopTab = dataset.tab;
+        }
         this.activeModal = 'shop';
         this.render();
         break;
@@ -824,8 +845,7 @@ export class UIManager {
       }
       case 'close-modal': {
         this.controller.sound.playButton();
-        this.activeModal = 'none';
-        this.render();
+        this.closeActiveModal();
         break;
       }
       case 'claim-daily': {
@@ -841,7 +861,11 @@ export class UIManager {
       }
       case 'booster': {
         const b = dataset.booster as BoosterType;
-        if (!this.controller.activateBooster(b)) {
+        const count = this.store.getState().boosters[b] ?? 0;
+        if (
+          !this.controller.activateBooster(b) &&
+          shouldOpenBoosterShop(this.lastSnapshot.phase, count)
+        ) {
           this.activeShopTab = 'boosters';
           this.activeModal = 'shop';
           this.render();
@@ -956,9 +980,10 @@ export class UIManager {
         if (!this.lastVictory || this.lastVictory.doubled) return;
         void this.adapter.showRewardedAd('double_victory').then((ok) => {
           if (ok && this.lastVictory) {
-            this.store.addCoins(this.lastVictory.coinsEarned);
+            const bonus = this.lastVictory.coinsEarned;
             this.lastVictory.coinsEarned *= 2;
             this.lastVictory.doubled = true;
+            this.store.addCoins(bonus);
             this.controller.sound.playCash();
             this.render();
           }

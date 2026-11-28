@@ -912,6 +912,12 @@ export class GameController {
   private enterVictory(): void {
     this.phase = 'VICTORY';
     this.victoryWaveTimer = 0;
+    this.selectedItemId = null;
+    this.wrongAngleItemId = null;
+    this.armedBooster = null;
+    this.scene.vfx.setSelectionHalo(false);
+    this.scene.vfx.setLiftHalo(false);
+    this.scene.vfx.hideHint();
 
     const par = this.level.parTimeSec;
     const stars = this.elapsedSec <= par ? 3 : this.elapsedSec <= par * 1.75 ? 2 : 1;
