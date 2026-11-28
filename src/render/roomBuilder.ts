@@ -79,7 +79,7 @@ function createSilhouetteTexture(kind: 'furniture' | 'rug', type?: FurnitureType
 
     // Orientation cue so players immediately see which direction a piece faces
     if (kind === 'furniture' && type) {
-      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.fillStyle = 'rgba(15, 24, 44, 0.44)';
       if (type === 'bed') {
         ctx.fillRect(28, 18, 72, 22);
       } else if (type === 'chair' || type === 'sofa') {

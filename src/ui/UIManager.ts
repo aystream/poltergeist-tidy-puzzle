@@ -21,6 +21,7 @@ import {
   ICON_COIN,
   ICON_GHOST_BADGE,
   ICON_GIFT,
+  ICON_HELP,
   ICON_HINT,
   ICON_HOUSE,
   ICON_LOCK,
@@ -28,12 +29,14 @@ import {
   ICON_PHANTOM_LIFT,
   ICON_PLAY,
   ICON_RESTART,
+  ICON_ROTATE_CW,
   ICON_SHOP,
   ICON_SOUND_OFF,
   ICON_SOUND_ON,
   ICON_STAR_EMPTY,
   ICON_STAR_FULL,
   ICON_TROPHY,
+  ICON_TUTORIAL_HAND,
   ICON_VIDEO,
   renderFurnitureStylePreviewSvg,
   renderGhostSkinPreviewSvg,
@@ -41,7 +44,7 @@ import {
 } from './svgArt';
 
 type ShopTab = 'skins' | 'themes' | 'furniture' | 'boosters';
-type ActiveModal = 'none' | 'shop' | 'levels' | 'victory';
+type ActiveModal = 'none' | 'shop' | 'levels' | 'victory' | 'help';
 
 function renderStarsHtml(count: number): string {
   let out = '';
@@ -79,9 +82,12 @@ export class UIManager {
   private toastTimer = 0;
   private toastEl: HTMLDivElement;
   private titleEl: HTMLDivElement;
+  private tutorialEl: HTMLDivElement;
   private hudEl: HTMLDivElement;
   private modalEl: HTMLDivElement;
   private sandboxOverlayEl: HTMLDivElement;
+  private tutorialRafId = 0;
+  private lastTutorialRenderKey = '';
 
   constructor(
     root: HTMLElement,
@@ -97,6 +103,8 @@ export class UIManager {
     this.lastLevel = controller.getCurrentLevel();
 
     this.titleEl = document.createElement('div');
+    this.tutorialEl = document.createElement('div');
+    this.tutorialEl.className = 'tutorial-layer hidden';
     this.hudEl = document.createElement('div');
     this.modalEl = document.createElement('div');
     this.sandboxOverlayEl = document.createElement('div');
@@ -105,6 +113,7 @@ export class UIManager {
 
     this.root.append(
       this.titleEl,
+      this.tutorialEl,
       this.hudEl,
       this.modalEl,
       this.sandboxOverlayEl,
@@ -136,6 +145,80 @@ export class UIManager {
 
     this.store.subscribe(() => this.render());
     this.render();
+    this.startTutorialLoop();
+  }
+
+  private startTutorialLoop(): void {
+    const tick = () => {
+      this.tutorialRafId = requestAnimationFrame(tick);
+      this.syncTutorialOverlay();
+    };
+    this.tutorialRafId = requestAnimationFrame(tick);
+  }
+
+  private syncTutorialOverlay(): void {
+    const snap = this.lastSnapshot;
+    const step = snap.tutorialStep;
+    const shouldShow =
+      snap.phase === 'PLAYING' &&
+      step !== null &&
+      !snap.activeItemId &&
+      this.activeModal === 'none';
+
+    if (!shouldShow || !step) {
+      if (!this.tutorialEl.classList.contains('hidden')) {
+        this.tutorialEl.classList.add('hidden');
+        this.tutorialEl.innerHTML = '';
+        this.lastTutorialRenderKey = '';
+      }
+      return;
+    }
+
+    const fromPt = this.controller.getScreenPointForItem(step.itemId, false);
+    const toPt = this.controller.getScreenPointForItem(step.itemId, true);
+    if (!fromPt) return;
+
+    const rect = this.root.getBoundingClientRect();
+    const fx = fromPt.x - rect.left;
+    const fy = fromPt.y - rect.top;
+    const tx = toPt ? toPt.x - rect.left : fx;
+    const ty = toPt ? toPt.y - rect.top : fy;
+
+    const renderKey = `${step.step}:${step.mode}:${step.itemId}`;
+    if (renderKey !== this.lastTutorialRenderKey) {
+      this.lastTutorialRenderKey = renderKey;
+      if (step.mode === 'drag') {
+        this.tutorialEl.innerHTML = `
+          <svg class="tutorial-guide-line" aria-hidden="true">
+            <line class="tut-line-el" x1="${fx.toFixed(1)}" y1="${fy.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}"
+              stroke="#4ce6a6" stroke-width="4" stroke-dasharray="8 8" stroke-linecap="round" opacity="0.85"/>
+          </svg>
+          <div class="tutorial-hand mode-drag">${ICON_TUTORIAL_HAND}</div>
+        `;
+      } else {
+        this.tutorialEl.innerHTML = `
+          <div class="tutorial-ripple"></div>
+          <div class="tutorial-rotate-badge">↻ 90°</div>
+          <div class="tutorial-hand mode-rotate">${ICON_TUTORIAL_HAND}</div>
+        `;
+      }
+    }
+
+    if (step.mode === 'drag') {
+      const lineEl = this.tutorialEl.querySelector<SVGLineElement>('.tut-line-el');
+      if (lineEl) {
+        lineEl.setAttribute('x1', fx.toFixed(1));
+        lineEl.setAttribute('y1', fy.toFixed(1));
+        lineEl.setAttribute('x2', tx.toFixed(1));
+        lineEl.setAttribute('y2', ty.toFixed(1));
+      }
+    }
+
+    this.tutorialEl.style.setProperty('--from-x', `${fx.toFixed(1)}px`);
+    this.tutorialEl.style.setProperty('--from-y', `${fy.toFixed(1)}px`);
+    this.tutorialEl.style.setProperty('--to-x', `${tx.toFixed(1)}px`);
+    this.tutorialEl.style.setProperty('--to-y', `${ty.toFixed(1)}px`);
+    this.tutorialEl.classList.remove('hidden');
   }
 
   private showToast(msg: string, tone: 'info' | 'success' | 'warn' = 'info'): void {
@@ -156,6 +239,7 @@ export class UIManager {
     this.renderTitle(isTitle, save, dict);
     this.renderHud(!isTitle, snap, save, dict);
     this.renderModal(save, dict);
+    this.syncTutorialOverlay();
   }
 
   private renderTitle(
@@ -176,7 +260,10 @@ export class UIManager {
       <div class="title-overlay" data-testid="title-screen">
         <div class="title-top-group">
           <div class="title-top-row">
-            <button class="pill pill-btn" data-action="toggle-lang">${save.lang.toUpperCase()}</button>
+            <div style="display:flex;gap:6px;align-items:center">
+              <button class="pill pill-btn" data-action="toggle-lang">${save.lang.toUpperCase()}</button>
+              <button class="pill pill-btn" data-action="open-help" title="${dict.helpBtnLabel}" data-testid="title-help">${ICON_HELP}</button>
+            </div>
             <button class="pill pill-btn coin-pill" data-action="open-shop" data-testid="title-coins">
               ${ICON_COIN} <span>${save.coins}</span>
             </button>
@@ -230,15 +317,30 @@ export class UIManager {
     const pct = snap.totalCount > 0 ? Math.round((snap.placedCount / snap.totalCount) * 100) : 0;
 
     let bannerText = '';
+    let bannerClass = '';
     if (snap.phase === 'INTRO_PREVIEW' || snap.phase === 'SCRAMBLING') {
       bannerText = `${dict.introGhostBanner} (${dict.tutorialSkip})`;
     } else if (snap.armedBooster === 'phantom_lift') {
       bannerText = dict.liftArmedBanner;
-    } else if (snap.phase === 'PLAYING' && snap.movesCount < 2 && (lvl.tutorialRu || lvl.tutorialEn)) {
+    } else if (snap.wrongAngleItemId) {
+      bannerText = dict.wrongAngleToast;
+      bannerClass = 'attention';
+    } else if (snap.phase === 'PLAYING' && snap.tutorialStep) {
+      bannerText = save.lang === 'en' ? snap.tutorialStep.textEn : snap.tutorialStep.textRu;
+      bannerClass = 'tutorial';
+    } else if (
+      snap.phase === 'PLAYING' &&
+      snap.placedCount === 0 &&
+      (lvl.tutorialRu || lvl.tutorialEn)
+    ) {
       bannerText = save.lang === 'en' ? (lvl.tutorialEn ?? '') : (lvl.tutorialRu ?? '');
     }
 
-    const showTip = snap.phase === 'PLAYING' && snap.movesCount < 2;
+    const showTip = snap.phase === 'PLAYING' && !snap.tutorialStep && snap.placedCount < 2;
+    const rotateReady = Boolean(snap.activeItemId || snap.selectedItemId);
+    const rotateAttention = Boolean(
+      snap.wrongAngleItemId || snap.tutorialStep?.highlightRotateBtn
+    );
     const liftCount = save.boosters.phantom_lift ?? 0;
     const magCount = save.boosters.auto_magnet ?? 0;
     const hintCount = save.boosters.hint ?? 0;
@@ -270,11 +372,22 @@ export class UIManager {
         </div>
       </div>
 
-      ${bannerText ? `<div class="hud-banner">${bannerText}</div>` : ''}
+      ${bannerText ? `<div class="hud-banner ${bannerClass}" data-testid="hud-banner">${bannerText}</div>` : ''}
 
       <div class="hud-bottom">
         ${showTip ? `<div class="controls-tip">${dict.controlsTip}</div>` : ''}
         <div class="booster-dock">
+          <div class="booster-item">
+            <button class="booster-btn rotate-btn ${rotateReady ? 'ready' : ''} ${rotateAttention ? 'attention' : ''}"
+              data-action="rotate-selected" data-testid="btn-rotate"
+              title="${dict.rotateBtnLabel} (R)">
+              ${ICON_ROTATE_CW}
+            </button>
+            <span class="booster-label">${dict.rotateBtnLabel}</span>
+          </div>
+
+          <div class="dock-divider"></div>
+
           <div class="booster-item">
             <button class="booster-btn ${snap.armedBooster === 'phantom_lift' ? 'armed' : ''}"
               data-action="booster" data-booster="phantom_lift" data-testid="booster-phantom_lift"
@@ -304,6 +417,17 @@ export class UIManager {
             </button>
             <span class="booster-label">${dict.boosterShortHint}</span>
           </div>
+
+          <div class="dock-divider"></div>
+
+          <div class="booster-item">
+            <button class="booster-btn help-dock-btn"
+              data-action="open-help" data-testid="btn-help"
+              title="${dict.helpBtnLabel}">
+              ${ICON_HELP}
+            </button>
+            <span class="booster-label">${dict.helpBtnLabel}</span>
+          </div>
         </div>
       </div>
     `;
@@ -324,6 +448,8 @@ export class UIManager {
       this.modalEl.innerHTML = this.buildShopModalHtml(save, dict);
     } else if (this.activeModal === 'levels') {
       this.modalEl.innerHTML = this.buildLevelsModalHtml(save, dict);
+    } else if (this.activeModal === 'help') {
+      this.modalEl.innerHTML = this.buildHelpModalHtml(dict);
     } else if (this.activeModal === 'victory' && this.lastVictory) {
       this.modalEl.innerHTML = this.buildVictoryModalHtml(save, dict);
     }
@@ -503,7 +629,7 @@ export class UIManager {
           <div class="modal-header">
             <h2 class="modal-title">${ICON_HOUSE} ${dict.levelsTitle}</h2>
             <div style="display:flex;align-items:center;gap:8px">
-              <span class="pill">${ICON_STAR_FULL} ${save.totalStars}/36</span>
+              <span class="pill">${ICON_STAR_FULL} ${save.totalStars}/${LEVELS.length * 3}</span>
               <button class="modal-close" data-action="close-modal">${ICON_CLOSE}</button>
             </div>
           </div>
@@ -578,6 +704,50 @@ export class UIManager {
     `;
   }
 
+  private buildHelpModalHtml(dict: ReturnType<typeof t>): string {
+    return `
+      <div class="modal-backdrop" data-modal-backdrop="true" data-testid="help-modal">
+        <div class="modal-card">
+          <div class="modal-header">
+            <h2 class="modal-title">${ICON_HELP} ${dict.helpTitle}</h2>
+            <button class="modal-close" data-action="close-modal" data-testid="modal-close">${ICON_CLOSE}</button>
+          </div>
+          <div class="modal-body">
+            <div class="help-card-list">
+              <div class="help-card">
+                <div class="iap-icon-box" style="color:#4ce6a6">${ICON_PLAY}</div>
+                <div>
+                  <div class="help-card-title">${dict.helpDragTitle}</div>
+                  <div class="help-card-desc">${dict.helpDragDesc}</div>
+                </div>
+              </div>
+              <div class="help-card">
+                <div class="iap-icon-box">${ICON_ROTATE_CW}</div>
+                <div>
+                  <div class="help-card-title">${dict.helpRotateTitle}</div>
+                  <div class="help-card-desc">${dict.helpRotateDesc}</div>
+                </div>
+              </div>
+              <div class="help-card">
+                <div class="iap-icon-box">${ICON_AUTO_MAGNET}</div>
+                <div>
+                  <div class="help-card-title">${dict.helpBoostersTitle}</div>
+                  <div class="help-card-desc">${dict.helpBoostersDesc}</div>
+                </div>
+              </div>
+            </div>
+            <button class="btn btn-primary" data-action="close-modal" data-testid="help-got-it">
+              ${dict.helpGotItBtn}
+            </button>
+            <button class="btn btn-secondary btn-sm" data-action="replay-tutorial" data-testid="help-replay-tut">
+              ${ICON_RESTART} ${dict.helpReplayTutorialBtn}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   private bindActions(scope: HTMLElement): void {
     const backdrop = scope.querySelector('[data-modal-backdrop="true"]');
     backdrop?.addEventListener('click', (e) => {
@@ -588,6 +758,21 @@ export class UIManager {
     });
 
     scope.querySelectorAll<HTMLElement>('[data-action]').forEach((el) => {
+      if (el.dataset.action === 'rotate-selected') {
+        el.onpointerdown = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.controller.rotateSelected();
+        };
+        el.onkeydown = (e) => {
+          if (e.code === 'Enter' || e.code === 'Space') {
+            e.preventDefault();
+            this.controller.rotateSelected();
+          }
+        };
+        return;
+      }
+
       el.onclick = () => {
         const action = el.dataset.action;
         this.handleAction(action ?? '', el.dataset);
@@ -623,6 +808,18 @@ export class UIManager {
         this.controller.sound.playButton();
         this.activeModal = 'levels';
         this.render();
+        break;
+      }
+      case 'open-help': {
+        this.controller.sound.playButton();
+        this.activeModal = 'help';
+        this.render();
+        break;
+      }
+      case 'replay-tutorial': {
+        this.controller.sound.playButton();
+        this.activeModal = 'none';
+        this.controller.startLevel(0, true);
         break;
       }
       case 'close-modal': {
@@ -861,5 +1058,9 @@ export class UIManager {
       this.sandboxOverlayEl.querySelector('#iap-cancel')?.addEventListener('click', () => closeWith(false));
       this.sandboxOverlayEl.querySelector('#iap-ok')?.addEventListener('click', () => closeWith(true));
     });
+  }
+
+  dispose(): void {
+    cancelAnimationFrame(this.tutorialRafId);
   }
 }

@@ -252,6 +252,16 @@ export type GamePhase =
   | 'PLAYING'
   | 'VICTORY';
 
+export interface TutorialStepInfo {
+  step: number;
+  total: number;
+  mode: 'drag' | 'rotate';
+  itemId: string;
+  textRu: string;
+  textEn: string;
+  highlightRotateBtn: boolean;
+}
+
 export interface GameSnapshot {
   phase: GamePhase;
   levelIndex: number;
@@ -262,4 +272,7 @@ export interface GameSnapshot {
   movesCount: number;
   armedBooster: BoosterType | null;
   activeItemId: string | null;
+  selectedItemId: string | null;
+  wrongAngleItemId: string | null;
+  tutorialStep: TutorialStepInfo | null;
 }

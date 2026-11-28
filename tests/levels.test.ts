@@ -33,4 +33,16 @@ describe('Campaign Levels Validation', () => {
       expect(errors, `Level ${lvl.id} (${lvl.titleRu}) door errors:\n${errors.join('\n')}`).toEqual([]);
     }
   });
+
+  it('structures Level 1 as a progressive 3-piece tutorial (drag then 90° rotate)', () => {
+    const tut = LEVELS[0];
+    expect(tut.furniture).toHaveLength(3);
+    const [table, bed, chair] = tut.furniture;
+    expect(table.id).toBe('table_1');
+    expect(table.startAngleDeg).toBe(table.targetAngleDeg);
+    expect(bed.id).toBe('bed_1');
+    expect((bed.startAngleDeg + 90) % 360).toBe(bed.targetAngleDeg);
+    expect(chair.id).toBe('chair_1');
+    expect((chair.startAngleDeg + 90) % 360).toBe(chair.targetAngleDeg);
+  });
 });

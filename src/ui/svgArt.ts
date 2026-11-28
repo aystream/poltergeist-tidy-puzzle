@@ -38,6 +38,12 @@ export const ICON_GHOST_BADGE = `<svg class="inline-svg-icon" viewBox="0 0 24 24
 
 export const ICON_TROPHY = `<svg class="inline-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v6a5 5 0 0 1-10 0V4z" fill="#ffd24d"/><path d="M7 6H4.5a2 2 0 0 0 0 4H7M17 6h2.5a2 2 0 0 1 0 4H17" fill="none" stroke="#f59e0b" stroke-width="2"/><rect x="10.8" y="14.5" width="2.4" height="4" fill="#f59e0b"/><rect x="8" y="18.5" width="8" height="2.5" rx="1.2" fill="#ffd24d"/></svg>`;
 
+export const ICON_ROTATE_CW = `<svg class="booster-svg" viewBox="0 0 28 28" aria-hidden="true"><path d="M21 12.2a7.5 7.5 0 1 0-1.9 6.8" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round"/><path d="M16.4 12.4h5.4V7" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><text x="13.8" y="17" text-anchor="middle" font-size="7.5" font-weight="900" fill="#cffafe" font-family="system-ui,sans-serif">90°</text></svg>`;
+
+export const ICON_HELP = `<svg class="inline-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M9.6 9.3a2.6 2.6 0 0 1 4.9 1.1c0 1.6-2.5 2-2.5 3.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.3" r="1.25" fill="currentColor"/></svg>`;
+
+export const ICON_TUTORIAL_HAND = `<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="16" cy="14" r="9" fill="rgba(92,225,255,0.35)"/><path d="M16 11v15.5l-3.6-3.1a2.6 2.6 0 0 0-3.7 3.5l7.2 8.7c1.6 1.9 4 3 6.5 3h5.6c4.2 0 7.6-3.4 7.6-7.6v-8.8a2.5 2.5 0 0 0-5 0v-1.2a2.5 2.5 0 0 0-5 0v-.9a2.5 2.5 0 0 0-4.8-.6V11a2.4 2.4 0 0 0-4.8 0z" fill="#ffffff" stroke="#14213d" stroke-width="2.4" stroke-linejoin="round"/></svg>`;
+
 export function renderGhostSkinPreviewSvg(skin: GhostSkinConfig): string {
   const gradId = `g_${skin.id}`;
   let accessorySvg = '';

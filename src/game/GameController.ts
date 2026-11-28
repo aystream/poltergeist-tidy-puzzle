@@ -21,6 +21,7 @@ import {
   GamePhase,
   GameSnapshot,
   LevelDef,
+  TutorialStepInfo,
 } from '../types';
 
 interface ItemMeta {
@@ -84,13 +85,16 @@ export class GameController {
   private movesCount = 0;
   private snapCombo = 0;
   private armedBooster: BoosterType | null = null;
-  private lastSelectedId: string | null = null;
+  private selectedItemId: string | null = null;
+  private wrongAngleItemId: string | null = null;
 
   private activePointerId: number | null = null;
   private activeDragId: string | null = null;
   private dragStartScreen = { x: 0, y: 0 };
   private dragStartTime = 0;
   private dragMoved = false;
+  private dragStarted = false;
+  private rotatedViaSecondFinger = false;
   private dragOffset = { x: 0, y: 0 };
   private activeLiftY = 0;
 
@@ -134,8 +138,12 @@ export class GameController {
         this.sound.playDoorCreak();
       },
       onRotateComplete: (id) => {
-        if (this.phase === 'PLAYING' && this.activeDragId !== id) {
-          this.trySnapItem(id);
+        if (this.phase === 'PLAYING' && (!this.dragStarted || this.activeDragId !== id)) {
+          const snapped = this.trySnapItem(id);
+          if (!snapped) {
+            this.syncTutorialAutoSelect();
+            this.emitSnapshot();
+          }
         }
       },
       onRotateBlocked: () => {
@@ -156,6 +164,7 @@ export class GameController {
     const dom = this.scene.renderer.domElement;
     dom.style.touchAction = 'none';
     dom.addEventListener('pointerdown', this.onPointerDown);
+    dom.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
     window.addEventListener('pointercancel', this.onPointerUp);
@@ -185,6 +194,9 @@ export class GameController {
       movesCount: this.movesCount,
       armedBooster: this.armedBooster,
       activeItemId: this.activeDragId,
+      selectedItemId: this.selectedItemId,
+      wrongAngleItemId: this.wrongAngleItemId,
+      tutorialStep: this.computeTutorialStep(),
     };
   }
 
@@ -213,6 +225,8 @@ export class GameController {
       this.applyScrambledStartState();
       this.phase = 'PLAYING';
       this.scene.ghost.group.visible = false;
+      this.syncTutorialAutoSelect();
+      this.refreshTutorialSilhouetteHighlight();
     } else {
       this.phase = 'INTRO_PREVIEW';
       this.phaseTimer = 0;
@@ -236,6 +250,8 @@ export class GameController {
       this.applyScrambledStartState();
       this.phase = 'PLAYING';
       this.scene.ghost.group.visible = false;
+      this.syncTutorialAutoSelect();
+      this.refreshTutorialSilhouetteHighlight();
       this.emitSnapshot();
     }
   }
@@ -250,9 +266,12 @@ export class GameController {
     this.movesCount = 0;
     this.snapCombo = 0;
     this.armedBooster = null;
-    this.lastSelectedId = null;
+    this.selectedItemId = null;
+    this.wrongAngleItemId = null;
     this.activeDragId = null;
     this.activePointerId = null;
+    this.dragStarted = false;
+    this.rotatedViaSecondFinger = false;
     this.magnetFlight = null;
     this.victoryWaveTimer = -1;
     this.victoryPendingData = null;
@@ -438,6 +457,10 @@ export class GameController {
     return null;
   }
 
+  private onContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+  };
+
   private onPointerDown = (e: PointerEvent): void => {
     this.sound.unlock();
 
@@ -447,10 +470,37 @@ export class GameController {
     }
 
     if (this.phase !== 'PLAYING' || this.magnetFlight) return;
-    if (this.activePointerId !== null) return;
+
+    // Right-click desktop shortcut rotates piece under cursor or current selection
+    if (e.button === 2) {
+      e.preventDefault();
+      const pick = this.scene.raycastPick(e.clientX, e.clientY);
+      const targetId = pick?.id ?? this.activeDragId ?? this.selectedItemId;
+      if (targetId) {
+        this.rotateItem(targetId);
+      }
+      return;
+    }
+
+    // 2nd finger tap while holding an item -> rotate in place immediately
+    if (this.activePointerId !== null) {
+      if (this.activeDragId && e.pointerId !== this.activePointerId) {
+        this.rotateItem(this.activeDragId);
+        this.rotatedViaSecondFinger = true;
+      }
+      return;
+    }
 
     const pick = this.scene.raycastPick(e.clientX, e.clientY);
-    if (!pick) return;
+    if (!pick) {
+      if (this.selectedItemId !== null || this.wrongAngleItemId !== null) {
+        this.selectedItemId = null;
+        this.wrongAngleItemId = null;
+        this.refreshTutorialSilhouetteHighlight();
+        this.emitSnapshot();
+      }
+      return;
+    }
 
     const meta = this.itemMetas.get(pick.id);
     const floorPt = this.scene.screenToFloor(e.clientX, e.clientY);
@@ -459,30 +509,47 @@ export class GameController {
 
     this.activePointerId = e.pointerId;
     this.activeDragId = pick.id;
-    this.lastSelectedId = pick.id;
+    this.selectedItemId = pick.id;
+    if (this.wrongAngleItemId && this.wrongAngleItemId !== pick.id) {
+      this.wrongAngleItemId = null;
+    }
     this.dragStartScreen = { x: e.clientX, y: e.clientY };
     this.dragStartTime = performance.now();
     this.dragMoved = false;
+    this.dragStarted = false;
+    this.rotatedViaSecondFinger = false;
     this.dragOffset = { x: pose.x - floorPt.x, y: pose.y - floorPt.y };
 
-    // Detach from matched silhouette if already snapped
-    const prevSil = this.itemToSil.get(pick.id);
+    this.sound.playTick();
+    this.highlightMatchingSilhouettes(meta, true);
+    this.emitSnapshot();
+  };
+
+  private startPhysicsDrag(): void {
+    if (this.dragStarted || !this.activeDragId) return;
+    const id = this.activeDragId;
+    const meta = this.itemMetas.get(id);
+    const pose = this.physics.getItemPose(id);
+    if (!meta || !pose) return;
+
+    this.dragStarted = true;
+
+    // Detach from matched silhouette only once an actual drag starts
+    const prevSil = this.itemToSil.get(id);
     if (prevSil) {
-      this.itemToSil.delete(pick.id);
+      this.itemToSil.delete(id);
       this.silToItem.delete(prevSil);
       this.scene.setSilhouetteState(prevSil, { matched: false });
       this.sound.playUnsnap();
-    } else {
-      this.sound.playTick();
     }
 
     const usePhantom = this.armedBooster === 'phantom_lift' && meta.kind === 'furniture';
-    this.physics.beginDrag(pick.id, usePhantom);
+    this.physics.beginDrag(id, usePhantom);
     this.adapter.haptic('light');
     this.highlightMatchingSilhouettes(meta, true);
     this.scene.setCameraFocus(true, pose.x, pose.y);
     this.emitSnapshot();
-  };
+  }
 
   private onPointerMove = (e: PointerEvent): void => {
     if (this.activePointerId !== e.pointerId || !this.activeDragId) return;
@@ -490,9 +557,13 @@ export class GameController {
       e.clientX - this.dragStartScreen.x,
       e.clientY - this.dragStartScreen.y
     );
-    if (distPx > 10) {
+    if (distPx > 14) {
       this.dragMoved = true;
+      if (!this.dragStarted) {
+        this.startPhysicsDrag();
+      }
     }
+    if (!this.dragStarted) return;
     const floorPt = this.scene.screenToFloor(e.clientX, e.clientY);
     if (!floorPt) return;
     const tx = floorPt.x + this.dragOffset.x;
@@ -505,11 +576,15 @@ export class GameController {
     if (this.activePointerId !== e.pointerId || !this.activeDragId) return;
     const id = this.activeDragId;
     const elapsedMs = performance.now() - this.dragStartTime;
-    const wasQuickTap = !this.dragMoved && elapsedMs < 270;
+    const wasStarted = this.dragStarted;
+    const wasQuickTap =
+      !wasStarted && !this.dragMoved && !this.rotatedViaSecondFinger && elapsedMs < 380;
     const meta = this.itemMetas.get(id);
 
     this.activePointerId = null;
     this.activeDragId = null;
+    this.dragStarted = false;
+    this.rotatedViaSecondFinger = false;
     this.activeLiftY = 0;
     this.scene.vfx.setLiftHalo(false);
     this.scene.setCameraFocus(false);
@@ -517,14 +592,14 @@ export class GameController {
       this.highlightMatchingSilhouettes(meta, false);
     }
 
-    const res = this.physics.endDrag();
-
     if (wasQuickTap) {
-      this.physics.rotateItemBy90(id, true);
-      this.sound.playRotate();
-      this.adapter.haptic('light');
-      this.movesCount += 1;
-    } else {
+      this.rotateItem(id);
+      this.refreshTutorialSilhouetteHighlight();
+      return;
+    }
+
+    if (wasStarted) {
+      const res = this.physics.endDrag();
       if (res?.phantomBlocked) {
         const dict = t(this.store.getState().lang);
         this.hooks.onToast?.(dict.blockedRotateToast, 'warn');
@@ -538,24 +613,159 @@ export class GameController {
       this.trySnapItem(id);
     }
 
+    this.refreshTutorialSilhouetteHighlight();
     this.emitSnapshot();
   };
+
+  private rotateItem(id: string): boolean {
+    const meta = this.itemMetas.get(id);
+    if (!meta || this.phase !== 'PLAYING' || this.magnetFlight) return false;
+
+    const prevSil = this.itemToSil.get(id);
+    if (prevSil) {
+      this.itemToSil.delete(id);
+      this.silToItem.delete(prevSil);
+      this.scene.setSilhouetteState(prevSil, { matched: false });
+    }
+
+    this.selectedItemId = id;
+    const quickTap = !this.dragStarted || this.activeDragId !== id;
+    const ok = this.physics.rotateItemBy90(id, quickTap);
+    if (!ok) return false;
+
+    this.sound.playRotate();
+    this.adapter.haptic('light');
+    this.movesCount += 1;
+    this.emitSnapshot();
+    return true;
+  }
+
+  rotateSelected(): boolean {
+    if (this.phase !== 'PLAYING' || this.magnetFlight) return false;
+    const targetId =
+      this.activeDragId ?? this.selectedItemId ?? this.computeTutorialStep()?.itemId ?? null;
+    if (!targetId) {
+      const dict = t(this.store.getState().lang);
+      this.hooks.onToast?.(dict.selectItemToRotateToast, 'info');
+      return false;
+    }
+    return this.rotateItem(targetId);
+  }
 
   private onKeyDown = (e: KeyboardEvent): void => {
     if (this.phase !== 'PLAYING') return;
     if (e.code === 'KeyR' || e.code === 'Space') {
-      const targetId = this.activeDragId ?? this.lastSelectedId;
+      const targetId =
+        this.activeDragId ?? this.selectedItemId ?? this.computeTutorialStep()?.itemId ?? null;
       if (targetId) {
         e.preventDefault();
-        this.physics.rotateItemBy90(targetId, this.activeDragId !== targetId);
-        this.sound.playRotate();
-        this.movesCount += 1;
-        this.emitSnapshot();
+        this.rotateItem(targetId);
       }
     } else if (e.code === 'KeyZ') {
       this.restartLevel();
     }
   };
+
+  private computeTutorialStep(): TutorialStepInfo | null {
+    if (this.level.index !== 0 || this.phase !== 'PLAYING') return null;
+
+    const ru = t('ru');
+    const en = t('en');
+
+    const table = this.itemMetas.get('table_1');
+    if (table && !this.itemToSil.has('table_1')) {
+      return {
+        step: 1,
+        total: 3,
+        mode: 'drag',
+        itemId: 'table_1',
+        textRu: ru.tutStep1Drag,
+        textEn: en.tutStep1Drag,
+        highlightRotateBtn: false,
+      };
+    }
+
+    const bed = this.itemMetas.get('bed_1');
+    if (bed && !this.itemToSil.has('bed_1')) {
+      const pose = this.physics.getItemPose('bed_1');
+      const aligned =
+        pose !== null &&
+        this.matchAngleForSymmetry(pose.angle, bed.targetAngleRad, bed.symmetry) !== null;
+      if (!aligned) {
+        return {
+          step: 2,
+          total: 3,
+          mode: 'rotate',
+          itemId: 'bed_1',
+          textRu: ru.tutStep2Rotate,
+          textEn: en.tutStep2Rotate,
+          highlightRotateBtn: true,
+        };
+      }
+      return {
+        step: 2,
+        total: 3,
+        mode: 'drag',
+        itemId: 'bed_1',
+        textRu: ru.tutStep2Drag,
+        textEn: en.tutStep2Drag,
+        highlightRotateBtn: false,
+      };
+    }
+
+    const chair = this.itemMetas.get('chair_1');
+    if (chair && !this.itemToSil.has('chair_1')) {
+      const pose = this.physics.getItemPose('chair_1');
+      const aligned =
+        pose !== null &&
+        this.matchAngleForSymmetry(pose.angle, chair.targetAngleRad, chair.symmetry) !== null;
+      if (!aligned) {
+        return {
+          step: 3,
+          total: 3,
+          mode: 'rotate',
+          itemId: 'chair_1',
+          textRu: ru.tutStep3Rotate,
+          textEn: en.tutStep3Rotate,
+          highlightRotateBtn: true,
+        };
+      }
+      return {
+        step: 3,
+        total: 3,
+        mode: 'drag',
+        itemId: 'chair_1',
+        textRu: ru.tutStep3Drag,
+        textEn: en.tutStep3Drag,
+        highlightRotateBtn: false,
+      };
+    }
+
+    return null;
+  }
+
+  private syncTutorialAutoSelect(): void {
+    const step = this.computeTutorialStep();
+    if (
+      step &&
+      step.mode === 'rotate' &&
+      (!this.selectedItemId || this.itemToSil.has(this.selectedItemId))
+    ) {
+      this.selectedItemId = step.itemId;
+    }
+  }
+
+  private refreshTutorialSilhouetteHighlight(): void {
+    if (this.level.index !== 0 || this.phase !== 'PLAYING' || this.activeDragId) return;
+    const step = this.computeTutorialStep();
+    for (const meta of this.itemMetas.values()) {
+      if (!this.silToItem.has(meta.id)) {
+        this.scene.setSilhouetteState(meta.id, {
+          highlighted: step?.itemId === meta.id,
+        });
+      }
+    }
+  }
 
   private highlightMatchingSilhouettes(meta: ItemMeta, active: boolean): void {
     for (const candidate of this.itemMetas.values()) {
@@ -573,7 +783,7 @@ export class GameController {
     if (!meta || !pose) return false;
 
     let bestSil: ItemMeta | null = null;
-    let bestDist = 0.56;
+    let bestDist = 0.62;
     let bestSnapAngle = 0;
 
     for (const sil of this.itemMetas.values()) {
@@ -596,10 +806,32 @@ export class GameController {
     }
 
     if (!bestSil) {
+      let nearWrongAngle = false;
+      for (const sil of this.itemMetas.values()) {
+        if (sil.kind !== meta.kind || sil.typeKey !== meta.typeKey) continue;
+        if (this.silToItem.has(sil.id)) continue;
+        const dist = Math.hypot(pose.x - sil.targetX, pose.y - sil.targetY);
+        if (dist < 0.82) {
+          nearWrongAngle = true;
+          break;
+        }
+      }
+
+      if (nearWrongAngle) {
+        this.wrongAngleItemId = id;
+        this.selectedItemId = id;
+        this.adapter.haptic('light');
+      } else if (this.wrongAngleItemId === id) {
+        this.wrongAngleItemId = null;
+      }
+
       this.snapCombo = 0;
       return false;
     }
 
+    if (this.wrongAngleItemId === id) {
+      this.wrongAngleItemId = null;
+    }
     this.snapItemToSilhouette(id, bestSil.id, bestSil.targetX, bestSil.targetY, bestSnapAngle);
     return true;
   }
@@ -648,12 +880,21 @@ export class GameController {
     this.scene.setSilhouetteState(silId, { matched: true, highlighted: false });
     this.scene.vfx.hideHint();
 
+    if (this.wrongAngleItemId === itemId) {
+      this.wrongAngleItemId = null;
+    }
+    if (this.selectedItemId === itemId) {
+      this.selectedItemId = null;
+    }
+
     this.snapCombo += 1;
     this.sound.playSnap(this.snapCombo);
     this.adapter.haptic('medium');
     this.scene.vfx.spawnRing(tx, ty, '#66ffaa', 1.35);
     this.scene.vfx.spawnBurst(tx, 0.35, ty, '#ffe066', 12, 2.2);
 
+    this.syncTutorialAutoSelect();
+    this.refreshTutorialSilhouetteHighlight();
     this.emitSnapshot();
 
     if (this.itemToSil.size === this.itemMetas.size && this.phase === 'PLAYING') {
@@ -775,6 +1016,8 @@ export class GameController {
         this.applyScrambledStartState();
         this.phase = 'PLAYING';
         this.scene.ghost.group.visible = false;
+        this.syncTutorialAutoSelect();
+        this.refreshTutorialSilhouetteHighlight();
         this.emitSnapshot();
       }
       this.scene.updateCamera(dt);
@@ -783,6 +1026,16 @@ export class GameController {
 
     if (this.phase === 'PLAYING') {
       this.elapsedSec += dt;
+
+      if (
+        this.activeDragId &&
+        !this.dragStarted &&
+        performance.now() - this.dragStartTime > 260
+      ) {
+        this.dragMoved = true;
+        this.startPhysicsDrag();
+      }
+
       this.physics.step(dt);
 
       // Update magnet flight animation if running
@@ -812,7 +1065,7 @@ export class GameController {
         const mesh = this.scene.getItemMesh(meta.id);
         if (!pose || !mesh) continue;
 
-        const isDragged = this.activeDragId === meta.id;
+        const isDragged = this.activeDragId === meta.id && this.dragStarted;
         const targetLift =
           isDragged && this.armedBooster === 'phantom_lift' && meta.kind === 'furniture'
             ? 1.28
@@ -828,6 +1081,23 @@ export class GameController {
         const yPos = isDragged ? this.activeLiftY : 0;
         mesh.position.set(pose.x, yPos, pose.y);
         mesh.rotation.y = -pose.angle;
+      }
+
+      const showPhantomHalo = Boolean(
+        this.activeDragId && this.dragStarted && this.armedBooster === 'phantom_lift'
+      );
+      if (!showPhantomHalo && this.selectedItemId && !this.magnetFlight) {
+        const selPose = this.physics.getItemPose(this.selectedItemId);
+        const dims = this.physics.getItemDims(this.selectedItemId);
+        if (selPose && dims) {
+          const scale = Math.max(0.95, Math.hypot(dims.w, dims.h) * 0.52);
+          const color = this.wrongAngleItemId === this.selectedItemId ? '#ffd24d' : '#5ce1ff';
+          this.scene.vfx.setSelectionHalo(true, selPose.x, selPose.y, scale, color);
+        } else {
+          this.scene.vfx.setSelectionHalo(false);
+        }
+      } else {
+        this.scene.vfx.setSelectionHalo(false);
       }
 
       // Sync hinged doors
@@ -896,6 +1166,7 @@ export class GameController {
     this.unsubscribeStore();
     const dom = this.scene.renderer.domElement;
     dom.removeEventListener('pointerdown', this.onPointerDown);
+    dom.removeEventListener('contextmenu', this.onContextMenu);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerUp);

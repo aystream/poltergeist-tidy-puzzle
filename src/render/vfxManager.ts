@@ -23,6 +23,8 @@ export class VfxManager {
   private rings: RingWave[] = [];
   private sharedGeo = new THREE.OctahedronGeometry(0.11, 0);
   private liftHalo: THREE.Mesh;
+  private selectionHalo: THREE.Mesh;
+  private selectionBaseScale = 1;
   private hintGroup = new THREE.Group();
   private hintDots: THREE.Mesh[] = [];
   private hintActive = false;
@@ -45,6 +47,21 @@ export class VfxManager {
     this.liftHalo.visible = false;
     this.liftHalo.position.y = 0.04;
     this.group.add(this.liftHalo);
+
+    const selGeo = new THREE.RingGeometry(0.68, 0.82, 32);
+    selGeo.rotateX(-Math.PI * 0.5);
+    this.selectionHalo = new THREE.Mesh(
+      selGeo,
+      new THREE.MeshBasicMaterial({
+        color: '#5ce1ff',
+        transparent: true,
+        opacity: 0.82,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.selectionHalo.visible = false;
+    this.selectionHalo.position.y = 0.035;
+    this.group.add(this.selectionHalo);
 
     // Hint glowing chevrons / dots
     const dotGeo = new THREE.SphereGeometry(0.13, 10, 8);
@@ -116,6 +133,21 @@ export class VfxManager {
     }
   }
 
+  setSelectionHalo(
+    active: boolean,
+    x = 0,
+    z = 0,
+    scale = 1.0,
+    colorHex = '#5ce1ff'
+  ): void {
+    this.selectionHalo.visible = active;
+    if (active) {
+      this.selectionHalo.position.set(x, 0.035, z);
+      this.selectionBaseScale = scale;
+      (this.selectionHalo.material as THREE.MeshBasicMaterial).color.set(colorHex);
+    }
+  }
+
   showHint(fromX: number, fromZ: number, toX: number, toZ: number): void {
     this.hintFrom.set(fromX, fromZ);
     this.hintTo.set(toX, toZ);
@@ -134,6 +166,12 @@ export class VfxManager {
       const pulse = 1 + Math.sin(elapsed * 8) * 0.08;
       this.liftHalo.scale.multiplyScalar(pulse / Math.max(0.001, this.liftHalo.scale.x) * Math.max(0.8, this.liftHalo.scale.x));
       this.liftHalo.rotation.y += dt * 2.5;
+    }
+
+    if (this.selectionHalo.visible) {
+      const pulse = 1 + Math.sin(elapsed * 7) * 0.06;
+      this.selectionHalo.scale.setScalar(this.selectionBaseScale * pulse);
+      this.selectionHalo.rotation.y += dt * 1.4;
     }
 
     if (this.hintActive) {
@@ -193,6 +231,7 @@ export class VfxManager {
   clear(): void {
     this.hideHint();
     this.setLiftHalo(false);
+    this.setSelectionHalo(false);
     for (const p of this.particles) {
       this.group.remove(p.mesh);
       (p.mesh.material as THREE.Material).dispose();

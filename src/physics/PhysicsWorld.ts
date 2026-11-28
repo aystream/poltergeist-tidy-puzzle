@@ -37,6 +37,8 @@ export interface PhysicsBodyEntry {
   phantomLift: boolean;
   quickRotating: boolean;
   savedPos: { x: number; y: number };
+  rotateStartPos: { x: number; y: number };
+  rotateNudgeTarget: { x: number; y: number } | null;
 }
 
 export interface PhysicsDoorEntry {
@@ -263,6 +265,8 @@ export class PhysicsWorld {
       phantomLift: false,
       quickRotating: false,
       savedPos: { x, y },
+      rotateStartPos: { x, y },
+      rotateNudgeTarget: null,
     });
   }
 
@@ -278,6 +282,7 @@ export class PhysicsWorld {
     entry.lastSafeAngle = norm;
     entry.rotating = false;
     entry.quickRotating = false;
+    entry.rotateNudgeTarget = null;
     this.world?.propagateModifiedBodyPositionsToColliders();
   }
 
@@ -297,6 +302,7 @@ export class PhysicsWorld {
     entry.lastSafeAngle = entry.targetAngle;
     entry.rotating = false;
     entry.quickRotating = false;
+    entry.rotateNudgeTarget = null;
     entry.phantomLift = phantomLift && entry.kind === 'furniture';
 
     entry.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
@@ -328,23 +334,97 @@ export class PhysicsWorld {
     };
   }
 
+  private findRotationNudgeTarget(
+    entry: PhysicsBodyEntry,
+    targetAngle: number
+  ): { x: number; y: number } | null {
+    if (!this.world || !this.level) return null;
+
+    const pos = entry.body.translation();
+    const snapped = snapAngleTo90(targetAngle);
+    const isSwapped = Math.abs(Math.abs(snapped) - Math.PI * 0.5) < 0.2;
+    const halfW = (isSwapped ? entry.h : entry.w) * 0.5;
+    const halfH = (isSwapped ? entry.w : entry.h) * 0.5;
+    const b = this.level.bounds;
+    const filterGroups =
+      entry.kind === 'furniture'
+        ? makeInteractionGroups(GROUP_FURNITURE, GROUP_WALL | GROUP_FURNITURE)
+        : makeInteractionGroups(GROUP_RUG, GROUP_WALL | GROUP_RUG);
+
+    const checkClear = (cx: number, cy: number): boolean => {
+      if (
+        cx - halfW < b.minX - 0.02 ||
+        cx + halfW > b.maxX + 0.02 ||
+        cy - halfH < b.minY - 0.02 ||
+        cy + halfH > b.maxY + 0.02
+      ) {
+        return false;
+      }
+      const hit = this.world!.intersectionWithShape(
+        { x: cx, y: cy },
+        snapped,
+        entry.collider.shape,
+        undefined,
+        filterGroups,
+        entry.collider,
+        entry.body
+      );
+      return hit === null;
+    };
+
+    if (checkClear(pos.x, pos.y)) {
+      return { x: pos.x, y: pos.y };
+    }
+
+    const dirs: Array<[number, number]> = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+      [Math.SQRT1_2, Math.SQRT1_2],
+      [-Math.SQRT1_2, Math.SQRT1_2],
+      [Math.SQRT1_2, -Math.SQRT1_2],
+      [-Math.SQRT1_2, -Math.SQRT1_2],
+    ];
+    for (const r of [0.22, 0.44, 0.68]) {
+      for (const [dx, dy] of dirs) {
+        const cx = pos.x + dx * r;
+        const cy = pos.y + dy * r;
+        if (checkClear(cx, cy)) {
+          return { x: cx, y: cy };
+        }
+      }
+    }
+    return null;
+  }
+
   rotateItemBy90(id: string, quickTap = false): boolean {
     const entry = this.entries.get(id);
     if (!entry) return false;
 
-    if (quickTap && this.activeId !== id) {
-      entry.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
-      entry.body.setLinvel({ x: 0, y: 0 }, true);
-      entry.quickRotating = true;
+    const pos = entry.body.translation();
+    if (!entry.rotating) {
+      entry.rotateStartPos = { x: pos.x, y: pos.y };
     }
 
     const base = entry.rotating ? entry.targetAngle : snapAngleTo90(entry.body.rotation());
     if (!entry.rotating) {
       entry.lastSafeAngle = base;
     }
-    entry.targetAngle = normalizeAngle(base + Math.PI * 0.5);
+    const newTarget = normalizeAngle(base + Math.PI * 0.5);
+    entry.targetAngle = newTarget;
     entry.rotateTimer = 0;
     entry.rotating = true;
+
+    if (quickTap && this.activeId !== id) {
+      entry.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+      entry.body.setLinvel({ x: 0, y: 0 }, true);
+      entry.quickRotating = true;
+      entry.rotateNudgeTarget = this.findRotationNudgeTarget(entry, newTarget);
+    } else {
+      entry.rotateNudgeTarget = null;
+    }
+
     return true;
   }
 
@@ -437,7 +517,7 @@ export class PhysicsWorld {
     if (this.bumpCooldown > 0) this.bumpCooldown -= clampedDt;
     if (this.doorCreakCooldown > 0) this.doorCreakCooldown -= clampedDt;
 
-    // Drive active dragged body
+    // Drive active dragged body (stabilizing rotation toward targetAngle when not actively rotating)
     if (this.activeId && this.dragTarget) {
       const active = this.entries.get(this.activeId);
       if (active) {
@@ -445,15 +525,34 @@ export class PhysicsWorld {
         const vx = clamp((this.dragTarget.x - pos.x) * 16, -13, 13);
         const vy = clamp((this.dragTarget.y - pos.y) * 16, -13, 13);
         active.body.setLinvel({ x: vx, y: vy }, true);
+
+        if (!active.rotating) {
+          const angErr = shortestAngleDiff(active.targetAngle, active.body.rotation());
+          active.body.setAngvel(clamp(angErr * 16, -8, 8), true);
+        }
       }
     }
 
-    // Drive rotating items (active or quick-tap settling)
+    // Drive rotating items (active or quick-tap settling with clearance nudge)
     for (const entry of this.entries.values()) {
       if (!entry.rotating && !entry.quickRotating) continue;
 
       if (entry.quickRotating && this.activeId !== entry.id) {
-        entry.body.setLinvel({ x: 0, y: 0 }, true);
+        if (entry.rotateNudgeTarget) {
+          const pos = entry.body.translation();
+          const vx = clamp((entry.rotateNudgeTarget.x - pos.x) * 10, -4.5, 4.5);
+          const vy = clamp((entry.rotateNudgeTarget.y - pos.y) * 10, -4.5, 4.5);
+          entry.body.setLinvel({ x: vx, y: vy }, true);
+        } else {
+          const curV = entry.body.linvel();
+          entry.body.setLinvel(
+            {
+              x: clamp(curV.x * 0.85, -3.5, 3.5),
+              y: clamp(curV.y * 0.85, -3.5, 3.5),
+            },
+            true
+          );
+        }
       }
 
       const curAngle = entry.body.rotation();
@@ -461,28 +560,33 @@ export class PhysicsWorld {
       entry.rotateTimer += clampedDt;
 
       if (Math.abs(diff) < 0.045) {
+        entry.body.setLinvel({ x: 0, y: 0 }, false);
         entry.body.setAngvel(0, false);
         entry.body.setRotation(entry.targetAngle, true);
         entry.lastSafeAngle = entry.targetAngle;
         entry.rotating = false;
+        entry.rotateNudgeTarget = null;
         if (entry.quickRotating && this.activeId !== entry.id) {
           entry.quickRotating = false;
           entry.body.setBodyType(RAPIER.RigidBodyType.Fixed, false);
         }
         this.callbacks.onRotateComplete?.(entry.id, entry.targetAngle);
-      } else if (entry.rotateTimer > 0.34) {
-        // Blocked rotation: revert to last safe 90 deg angle
+      } else if (entry.rotateTimer > 0.48) {
+        // Blocked rotation: revert to last safe 90 deg angle & pre-rotation position
         entry.targetAngle = entry.lastSafeAngle;
+        entry.body.setLinvel({ x: 0, y: 0 }, false);
         entry.body.setAngvel(0, false);
         entry.body.setRotation(entry.lastSafeAngle, true);
         entry.rotating = false;
+        entry.rotateNudgeTarget = null;
         if (entry.quickRotating && this.activeId !== entry.id) {
+          entry.body.setTranslation(entry.rotateStartPos, true);
           entry.quickRotating = false;
           entry.body.setBodyType(RAPIER.RigidBodyType.Fixed, false);
         }
         this.callbacks.onRotateBlocked?.(entry.id);
       } else {
-        entry.body.setAngvel(clamp(diff * 18, -11, 11), true);
+        entry.body.setAngvel(clamp(diff * 20, -13, 13), true);
       }
     }
 
@@ -532,6 +636,12 @@ export class PhysicsWorld {
     if (!entry) return null;
     const t = entry.body.translation();
     return { x: t.x, y: t.y, angle: normalizeAngle(entry.body.rotation()) };
+  }
+
+  getItemDims(id: string): { w: number; h: number } | null {
+    const entry = this.entries.get(id);
+    if (!entry) return null;
+    return { w: entry.w, h: entry.h };
   }
 
   getDoorPose(id: string): { x: number; y: number; angle: number } | null {

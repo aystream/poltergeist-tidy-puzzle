@@ -32,6 +32,7 @@ async function bootstrap(): Promise<void> {
     skipIntro: () => controller.skipIntroNow(),
     activateBooster: (type: 'phantom_lift' | 'auto_magnet' | 'hint') =>
       controller.activateBooster(type),
+    rotateSelected: () => controller.rotateSelected(),
   };
 }
 

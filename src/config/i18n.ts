@@ -65,6 +65,24 @@ export interface Dictionary {
   boosterShortLift: string;
   boosterShortMagnet: string;
   boosterShortHint: string;
+  rotateBtnLabel: string;
+  helpBtnLabel: string;
+  wrongAngleToast: string;
+  selectItemToRotateToast: string;
+  helpTitle: string;
+  helpDragTitle: string;
+  helpDragDesc: string;
+  helpRotateTitle: string;
+  helpRotateDesc: string;
+  helpBoostersTitle: string;
+  helpBoostersDesc: string;
+  helpGotItBtn: string;
+  helpReplayTutorialBtn: string;
+  tutStep1Drag: string;
+  tutStep2Rotate: string;
+  tutStep2Drag: string;
+  tutStep3Rotate: string;
+  tutStep3Drag: string;
 }
 
 const RU: Dictionary = {
@@ -79,7 +97,7 @@ const RU: Dictionary = {
   dailyClaimed: 'Бонус получен',
   tutorialSkip: 'Нажми, чтобы пропустить',
   introGhostBanner: 'Ой! Привидение разбросало всё по комнатам…',
-  controlsTip: 'Тяни мебель пальцем • Быстрый тап или R — поворот на 90°',
+  controlsTip: 'Тяни пальцем • Короткий тап, кнопка ↻ или R — поворот на 90°',
   liftArmedBanner: 'Режим подъёма: перетащи любой предмет поверх стен!',
   rotateHintToast: 'Поворот на 90°',
   blockedRotateToast: 'Мало места для поворота! Отодвинь предмет',
@@ -132,6 +150,24 @@ const RU: Dictionary = {
   boosterShortLift: 'Подъём',
   boosterShortMagnet: 'Магнит',
   boosterShortHint: 'Совет',
+  rotateBtnLabel: 'Повернуть',
+  helpBtnLabel: 'Помощь',
+  wrongAngleToast: 'Почти! Поверни предмет: тапни по нему или нажми ↻',
+  selectItemToRotateToast: 'Коснись предмета, чтобы выбрать, или тапни для поворота',
+  helpTitle: 'Как играть',
+  helpDragTitle: '1. Перетаскивай мебель',
+  helpDragDesc: 'Зажми предмет и тяни его на светящийся силуэт на полу. Двери можно толкать мебелью!',
+  helpRotateTitle: '2. Поворачивай на 90°',
+  helpRotateDesc: 'Выбери предмет и нажми кнопку ↻ 90°, быстро тапни по предмету, нажми 2-м пальцем во время перетаскивания или клавишу R / ПКМ.',
+  helpBoostersTitle: '3. Бустеры в помощь',
+  helpBoostersDesc: 'Подъём переносит мебель поверх стен, Магнит сам ставит предмет на место, а Совет показывает цель.',
+  helpGotItBtn: 'Понятно!',
+  helpReplayTutorialBtn: 'Пройти обучение (Ур. 1)',
+  tutStep1Drag: 'Шаг 1/3: Зажми стол и перетащи его на подсвеченный силуэт на полу',
+  tutStep2Rotate: 'Шаг 2/3: Кровать развёрнута боком — нажми кнопку ↻ 90° или тапни по кровати',
+  tutStep2Drag: 'Шаг 2/3: Отлично! Теперь перетащи кровать в левый верхний угол на силуэт',
+  tutStep3Rotate: 'Шаг 3/3: Поверни стул (кнопка ↻ или тап) спинкой вниз — тёмная полоска покажет спинку',
+  tutStep3Drag: 'Шаг 3/3: Поставь стул к столу, чтобы завершить обучение!',
 };
 
 const EN: Dictionary = {
@@ -146,7 +182,7 @@ const EN: Dictionary = {
   dailyClaimed: 'Claimed today',
   tutorialSkip: 'Tap to skip',
   introGhostBanner: 'Oops! A sneaky ghost scattered everything…',
-  controlsTip: 'Drag furniture • Quick tap or R to rotate 90°',
+  controlsTip: 'Drag with finger • Quick tap, ↻ button, or R to rotate 90°',
   liftArmedBanner: 'Phantom Lift ready: drag any piece right over walls!',
   rotateHintToast: 'Rotated 90°',
   blockedRotateToast: 'Not enough room to rotate here!',
@@ -199,6 +235,24 @@ const EN: Dictionary = {
   boosterShortLift: 'Lift',
   boosterShortMagnet: 'Magnet',
   boosterShortHint: 'Hint',
+  rotateBtnLabel: 'Rotate',
+  helpBtnLabel: 'Help',
+  wrongAngleToast: 'Almost! Tap the item or press ↻ to rotate 90°',
+  selectItemToRotateToast: 'Touch an item to select it, or tap it to rotate',
+  helpTitle: 'How to Play',
+  helpDragTitle: '1. Drag Furniture',
+  helpDragDesc: 'Hold any piece and slide it onto its glowing floor outline. Push through swinging doors!',
+  helpRotateTitle: '2. Rotate 90°',
+  helpRotateDesc: 'Select a piece and tap ↻ 90°, quick-tap the item, tap with a 2nd finger while dragging, or press R / Right-Click.',
+  helpBoostersTitle: '3. Helpful Boosters',
+  helpBoostersDesc: 'Lift carries items over walls, Magnet auto-places one piece, and Hint shows where it belongs.',
+  helpGotItBtn: 'Got it!',
+  helpReplayTutorialBtn: 'Replay Tutorial (Lv. 1)',
+  tutStep1Drag: 'Step 1/3: Hold the table and drag it onto the glowing floor outline',
+  tutStep2Rotate: 'Step 2/3: The bed is sideways — press ↻ 90° below or quick-tap the bed',
+  tutStep2Drag: 'Step 2/3: Nice! Now drag the bed into its top-left outline',
+  tutStep3Rotate: 'Step 3/3: Rotate the chair (press ↻ or tap) so its dark back strip aligns',
+  tutStep3Drag: 'Step 3/3: Slide the chair up to the table to finish the tutorial!',
 };
 
 export function t(lang: Language): Dictionary {
