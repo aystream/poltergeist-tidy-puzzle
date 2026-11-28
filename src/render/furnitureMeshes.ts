@@ -391,8 +391,8 @@ export function createRugStripMesh(
     metalness: 0.0,
   });
 
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(strip.w, 0.045, strip.h), mat);
-  mesh.position.y = 0.025;
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(strip.w, 0.024, strip.h), mat);
+  mesh.position.y = 0.014;
   mesh.receiveShadow = true;
   mesh.castShadow = false;
   group.add(mesh);

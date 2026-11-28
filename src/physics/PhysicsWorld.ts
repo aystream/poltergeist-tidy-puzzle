@@ -16,7 +16,7 @@ const GROUPS_FURNITURE = makeInteractionGroups(
   GROUP_FURNITURE,
   GROUP_WALL | GROUP_FURNITURE | GROUP_DOOR
 );
-const GROUPS_RUG = makeInteractionGroups(GROUP_RUG, GROUP_WALL | GROUP_RUG);
+const GROUPS_RUG = makeInteractionGroups(GROUP_RUG, 0);
 const GROUPS_DOOR = makeInteractionGroups(
   GROUP_DOOR,
   GROUP_WALL | GROUP_FURNITURE | GROUP_DOOR
@@ -322,9 +322,36 @@ export class PhysicsWorld {
     return true;
   }
 
+  private clampRugCenterToBounds(
+    entry: PhysicsBodyEntry,
+    x: number,
+    y: number,
+    angleRad: number
+  ): { x: number; y: number } {
+    if (!this.level) return { x, y };
+    const snapped = snapAngleTo90(angleRad);
+    const isSwapped = Math.abs(Math.abs(snapped) - Math.PI * 0.5) < 0.2;
+    const halfW = (isSwapped ? entry.h : entry.w) * 0.5;
+    const halfH = (isSwapped ? entry.w : entry.h) * 0.5;
+    const b = this.level.bounds;
+    const minX = b.minX + halfW;
+    const maxX = b.maxX - halfW;
+    const minY = b.minY + halfH;
+    const maxY = b.maxY - halfH;
+    return {
+      x: minX <= maxX ? clamp(x, minX, maxX) : (b.minX + b.maxX) * 0.5,
+      y: minY <= maxY ? clamp(y, minY, maxY) : (b.minY + b.maxY) * 0.5,
+    };
+  }
+
   updateDragTarget(x: number, y: number): void {
     if (!this.level) {
       this.dragTarget = { x, y };
+      return;
+    }
+    const active = this.activeId ? this.entries.get(this.activeId) : undefined;
+    if (active?.kind === 'rug') {
+      this.dragTarget = this.clampRugCenterToBounds(active, x, y, active.targetAngle);
       return;
     }
     const pad = 0.4;
@@ -341,15 +368,16 @@ export class PhysicsWorld {
     if (!this.world || !this.level) return null;
 
     const pos = entry.body.translation();
+    if (entry.kind === 'rug') {
+      return this.clampRugCenterToBounds(entry, pos.x, pos.y, targetAngle);
+    }
+
     const snapped = snapAngleTo90(targetAngle);
     const isSwapped = Math.abs(Math.abs(snapped) - Math.PI * 0.5) < 0.2;
     const halfW = (isSwapped ? entry.h : entry.w) * 0.5;
     const halfH = (isSwapped ? entry.w : entry.h) * 0.5;
     const b = this.level.bounds;
-    const filterGroups =
-      entry.kind === 'furniture'
-        ? makeInteractionGroups(GROUP_FURNITURE, GROUP_WALL | GROUP_FURNITURE)
-        : makeInteractionGroups(GROUP_RUG, GROUP_WALL | GROUP_RUG);
+    const filterGroups = makeInteractionGroups(GROUP_FURNITURE, GROUP_WALL | GROUP_FURNITURE);
 
     const checkClear = (cx: number, cy: number): boolean => {
       if (
@@ -415,6 +443,15 @@ export class PhysicsWorld {
     entry.targetAngle = newTarget;
     entry.rotateTimer = 0;
     entry.rotating = true;
+
+    if (entry.kind === 'rug' && this.activeId === id && this.dragTarget) {
+      this.dragTarget = this.clampRugCenterToBounds(
+        entry,
+        this.dragTarget.x,
+        this.dragTarget.y,
+        newTarget
+      );
+    }
 
     if (quickTap && this.activeId !== id) {
       entry.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
@@ -521,9 +558,19 @@ export class PhysicsWorld {
     if (this.activeId && this.dragTarget) {
       const active = this.entries.get(this.activeId);
       if (active) {
+        if (active.kind === 'rug') {
+          this.dragTarget = this.clampRugCenterToBounds(
+            active,
+            this.dragTarget.x,
+            this.dragTarget.y,
+            active.targetAngle
+          );
+        }
         const pos = active.body.translation();
-        const vx = clamp((this.dragTarget.x - pos.x) * 16, -13, 13);
-        const vy = clamp((this.dragTarget.y - pos.y) * 16, -13, 13);
+        const maxSpd = active.kind === 'rug' ? 16 : 13;
+        const gain = active.kind === 'rug' ? 18 : 16;
+        const vx = clamp((this.dragTarget.x - pos.x) * gain, -maxSpd, maxSpd);
+        const vy = clamp((this.dragTarget.y - pos.y) * gain, -maxSpd, maxSpd);
         active.body.setLinvel({ x: vx, y: vy }, true);
 
         if (!active.rotating) {
@@ -540,8 +587,10 @@ export class PhysicsWorld {
       if (entry.quickRotating && this.activeId !== entry.id) {
         if (entry.rotateNudgeTarget) {
           const pos = entry.body.translation();
-          const vx = clamp((entry.rotateNudgeTarget.x - pos.x) * 10, -4.5, 4.5);
-          const vy = clamp((entry.rotateNudgeTarget.y - pos.y) * 10, -4.5, 4.5);
+          const maxNudgeSpd = entry.kind === 'rug' ? 8 : 4.5;
+          const nudgeGain = entry.kind === 'rug' ? 14 : 10;
+          const vx = clamp((entry.rotateNudgeTarget.x - pos.x) * nudgeGain, -maxNudgeSpd, maxNudgeSpd);
+          const vy = clamp((entry.rotateNudgeTarget.y - pos.y) * nudgeGain, -maxNudgeSpd, maxNudgeSpd);
           entry.body.setLinvel({ x: vx, y: vy }, true);
         } else {
           const curV = entry.body.linvel();
@@ -560,6 +609,13 @@ export class PhysicsWorld {
       entry.rotateTimer += clampedDt;
 
       if (Math.abs(diff) < 0.045) {
+        if (entry.kind === 'rug' && this.activeId !== entry.id) {
+          const curP = entry.body.translation();
+          entry.body.setTranslation(
+            this.clampRugCenterToBounds(entry, curP.x, curP.y, entry.targetAngle),
+            true
+          );
+        }
         entry.body.setLinvel({ x: 0, y: 0 }, false);
         entry.body.setAngvel(0, false);
         entry.body.setRotation(entry.targetAngle, true);

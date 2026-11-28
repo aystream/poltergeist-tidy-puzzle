@@ -45,7 +45,7 @@ export class VfxManager {
       })
     );
     this.liftHalo.visible = false;
-    this.liftHalo.position.y = 0.04;
+    this.liftHalo.position.y = 0.06;
     this.group.add(this.liftHalo);
 
     const selGeo = new THREE.RingGeometry(0.68, 0.82, 32);
@@ -60,7 +60,7 @@ export class VfxManager {
       })
     );
     this.selectionHalo.visible = false;
-    this.selectionHalo.position.y = 0.035;
+    this.selectionHalo.position.y = 0.056;
     this.group.add(this.selectionHalo);
 
     // Hint glowing chevrons / dots
@@ -115,7 +115,7 @@ export class VfxManager {
       side: THREE.DoubleSide,
     });
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(x, 0.04, z);
+    mesh.position.set(x, 0.058, z);
     this.group.add(mesh);
     this.rings.push({
       mesh,
@@ -128,7 +128,7 @@ export class VfxManager {
   setLiftHalo(active: boolean, x = 0, z = 0, scale = 1.0): void {
     this.liftHalo.visible = active;
     if (active) {
-      this.liftHalo.position.set(x, 0.04, z);
+      this.liftHalo.position.set(x, 0.06, z);
       this.liftHalo.scale.setScalar(scale);
     }
   }
@@ -142,7 +142,7 @@ export class VfxManager {
   ): void {
     this.selectionHalo.visible = active;
     if (active) {
-      this.selectionHalo.position.set(x, 0.035, z);
+      this.selectionHalo.position.set(x, 0.056, z);
       this.selectionBaseScale = scale;
       (this.selectionHalo.material as THREE.MeshBasicMaterial).color.set(colorHex);
     }

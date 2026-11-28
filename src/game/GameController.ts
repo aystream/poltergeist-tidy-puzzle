@@ -28,6 +28,7 @@ interface ItemMeta {
   id: string;
   kind: 'furniture' | 'rug';
   typeKey: string;
+  rugLayerIndex: number;
   symmetry: 1 | 2 | 4;
   targetX: number;
   targetY: number;
@@ -282,6 +283,7 @@ export class GameController {
         id: f.id,
         kind: 'furniture',
         typeKey: f.type,
+        rugLayerIndex: 0,
         symmetry: spec.rotationSymmetry,
         targetX: f.targetX,
         targetY: f.targetY,
@@ -291,11 +293,12 @@ export class GameController {
         startAngleRad: degToRad(f.startAngleDeg),
       });
     }
-    for (const r of lvl.rugs) {
+    lvl.rugs.forEach((r, idx) => {
       this.itemMetas.set(r.id, {
         id: r.id,
         kind: 'rug',
         typeKey: 'rug',
+        rugLayerIndex: idx,
         symmetry: r.symmetry,
         targetX: r.targetX,
         targetY: r.targetY,
@@ -304,7 +307,7 @@ export class GameController {
         startY: r.startY,
         startAngleRad: degToRad(r.startAngleDeg),
       });
-    }
+    });
 
     const save = this.store.getState();
     this.scene.loadLevel(
@@ -318,7 +321,8 @@ export class GameController {
     for (const meta of this.itemMetas.values()) {
       const mesh = this.scene.getItemMesh(meta.id);
       if (mesh) {
-        mesh.position.set(meta.targetX, 0, meta.targetY);
+        const yPos = meta.kind === 'rug' ? meta.rugLayerIndex * 0.0008 : 0;
+        mesh.position.set(meta.targetX, yPos, meta.targetY);
         mesh.rotation.y = -meta.targetAngleRad;
       }
       this.physics.setItemTransform(meta.id, meta.targetX, meta.targetY, meta.targetAngleRad);
@@ -342,7 +346,8 @@ export class GameController {
       this.physics.setItemTransform(meta.id, meta.startX, meta.startY, meta.startAngleRad);
       const mesh = this.scene.getItemMesh(meta.id);
       if (mesh) {
-        mesh.position.set(meta.startX, 0, meta.startY);
+        const yPos = meta.kind === 'rug' ? meta.rugLayerIndex * 0.0008 : 0;
+        mesh.position.set(meta.startX, yPos, meta.startY);
         mesh.rotation.y = -meta.startAngleRad;
       }
       this.scene.setSilhouetteState(meta.id, { matched: false, highlighted: false });
@@ -783,7 +788,7 @@ export class GameController {
     if (!meta || !pose) return false;
 
     let bestSil: ItemMeta | null = null;
-    let bestDist = 0.62;
+    let bestDist = meta.kind === 'rug' ? 0.72 : 0.62;
     let bestSnapAngle = 0;
 
     for (const sil of this.itemMetas.values()) {
@@ -871,7 +876,9 @@ export class GameController {
     this.physics.setItemTransform(itemId, tx, ty, targetAngleRad);
     const mesh = this.scene.getItemMesh(itemId);
     if (mesh) {
-      mesh.position.set(tx, 0, ty);
+      const meta = this.itemMetas.get(itemId);
+      const yPos = meta?.kind === 'rug' ? meta.rugLayerIndex * 0.0008 : 0;
+      mesh.position.set(tx, yPos, ty);
       mesh.rotation.y = -targetAngleRad;
     }
 
@@ -1007,7 +1014,10 @@ export class GameController {
         const y = THREE.MathUtils.lerp(meta.targetY, meta.startY, k);
         const angDiff = shortestAngleDiff(meta.startAngleRad, meta.targetAngleRad);
         const ang = meta.targetAngleRad + angDiff * k;
-        const lift = meta.kind === 'furniture' ? Math.sin(rawK * Math.PI) * 0.65 : 0;
+        const lift =
+          meta.kind === 'furniture'
+            ? Math.sin(rawK * Math.PI) * 0.65
+            : meta.rugLayerIndex * 0.0008;
         mesh.position.set(x, lift, y);
         mesh.rotation.y = -ang;
       }
@@ -1066,19 +1076,22 @@ export class GameController {
         if (!pose || !mesh) continue;
 
         const isDragged = this.activeDragId === meta.id && this.dragStarted;
+        const restingY = meta.kind === 'rug' ? meta.rugLayerIndex * 0.0008 : 0;
         const targetLift =
           isDragged && this.armedBooster === 'phantom_lift' && meta.kind === 'furniture'
             ? 1.28
             : isDragged && meta.kind === 'furniture'
               ? 0.16
-              : 0;
+              : isDragged && meta.kind === 'rug'
+                ? 0.014
+                : restingY;
         if (isDragged) {
           this.activeLiftY = THREE.MathUtils.lerp(this.activeLiftY, targetLift, 1 - Math.exp(-18 * dt));
           if (this.armedBooster === 'phantom_lift' && meta.kind === 'furniture') {
             this.scene.vfx.setLiftHalo(true, pose.x, pose.y, 1.35);
           }
         }
-        const yPos = isDragged ? this.activeLiftY : 0;
+        const yPos = isDragged ? this.activeLiftY : restingY;
         mesh.position.set(pose.x, yPos, pose.y);
         mesh.rotation.y = -pose.angle;
       }
@@ -1148,7 +1161,8 @@ export class GameController {
       : this.physics.getItemPose(id);
     if (!pose) return null;
 
-    const v = new THREE.Vector3(pose.x, 0.35, pose.y);
+    const projY = meta.kind === 'rug' ? 0.02 : 0.35;
+    const v = new THREE.Vector3(pose.x, projY, pose.y);
     v.project(this.scene.camera);
     const rect = this.scene.renderer.domElement.getBoundingClientRect();
     return {

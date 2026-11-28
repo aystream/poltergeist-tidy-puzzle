@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FURNITURE_SPECS } from '../levels/levelData';
+import { boxesOverlap, getOrientedDims } from '../levels/levelValidator';
 import { degToRad } from '../physics/PhysicsWorld';
 import {
   ApartmentThemeConfig,
@@ -12,8 +13,10 @@ export interface SilhouetteEntry {
   id: string;
   kind: 'furniture' | 'rug';
   typeKey: string;
+  overlapsRug: boolean;
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
+  borderMat?: THREE.MeshBasicMaterial;
   matched: boolean;
   highlighted: boolean;
 }
@@ -113,6 +116,30 @@ function createSilhouetteTexture(kind: 'furniture' | 'rug', type?: FurnitureType
         }
       }
     }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createSilhouetteBorderTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 128, 128);
+    ctx.strokeStyle = 'rgba(12, 18, 34, 0.65)';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.roundRect(7, 7, 114, 114, 16);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.98)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.roundRect(7, 7, 114, 114, 16);
+    ctx.stroke();
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -268,11 +295,11 @@ export function buildRoomVisuals(
       map: rugSilTex,
       color: initialTheme.silhouetteTint,
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.34,
       depthWrite: false,
     });
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(rug.targetX, 0.007, rug.targetY);
+    mesh.position.set(rug.targetX, 0.006, rug.targetY);
     mesh.rotation.y = -degToRad(rug.targetAngleDeg);
     group.add(mesh);
 
@@ -282,6 +309,7 @@ export function buildRoomVisuals(
       id: rug.id,
       kind: 'rug',
       typeKey: 'rug',
+      overlapsRug: false,
       mesh,
       mat,
       matched: false,
@@ -289,7 +317,15 @@ export function buildRoomVisuals(
     });
   }
 
-  // Furniture target silhouettes (cache one texture per FurnitureType)
+  // Precompute rug target footprint boxes to boost contrast of silhouettes over rugs
+  const rugTargetBoxes = level.rugs.map((rug) => {
+    const d = getOrientedDims(rug.w, rug.h, rug.targetAngleDeg);
+    return { x: rug.targetX, y: rug.targetY, w: d.w, h: d.h };
+  });
+
+  // Furniture target silhouettes (drawn above both resting & dragged rugs with high-contrast frame)
+  const borderTex = createSilhouetteBorderTexture();
+  disposableTex.push(borderTex);
   const typeTexCache = new Map<FurnitureType, THREE.CanvasTexture>();
   for (const item of level.furniture) {
     const spec = FURNITURE_SPECS[item.type];
@@ -300,28 +336,48 @@ export function buildRoomVisuals(
       disposableTex.push(tex);
     }
 
+    const dims = getOrientedDims(spec.w, spec.h, item.targetAngleDeg);
+    const itemBox = { x: item.targetX, y: item.targetY, w: dims.w, h: dims.h };
+    const overlapsRug = rugTargetBoxes.some((rb) => boxesOverlap(itemBox, rb, -0.02));
+
     const geo = new THREE.PlaneGeometry(spec.w - 0.02, spec.h - 0.02);
     geo.rotateX(-Math.PI * 0.5);
     const mat = new THREE.MeshBasicMaterial({
       map: tex,
       color: initialTheme.silhouetteTint,
       transparent: true,
-      opacity: 0.38,
+      opacity: overlapsRug ? 0.58 : 0.4,
       depthWrite: false,
     });
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(item.targetX, 0.011, item.targetY);
+    mesh.position.set(item.targetX, 0.052, item.targetY);
     mesh.rotation.y = -degToRad(item.targetAngleDeg);
+
+    const borderGeo = new THREE.PlaneGeometry(spec.w, spec.h);
+    borderGeo.rotateX(-Math.PI * 0.5);
+    const borderMat = new THREE.MeshBasicMaterial({
+      map: borderTex,
+      color: '#ffffff',
+      transparent: true,
+      opacity: overlapsRug ? 0.92 : 0.52,
+      depthWrite: false,
+    });
+    const borderMesh = new THREE.Mesh(borderGeo, borderMat);
+    borderMesh.position.y = 0.002;
+    mesh.add(borderMesh);
+
     group.add(mesh);
 
-    disposableGeos.push(geo);
-    disposableMats.push(mat);
+    disposableGeos.push(geo, borderGeo);
+    disposableMats.push(mat, borderMat);
     silhouettes.set(item.id, {
       id: item.id,
       kind: 'furniture',
       typeKey: item.type,
+      overlapsRug,
       mesh,
       mat,
+      borderMat,
       matched: false,
       highlighted: false,
     });
@@ -331,14 +387,20 @@ export function buildRoomVisuals(
 
   const refreshSilhouetteColor = (entry: SilhouetteEntry) => {
     if (entry.matched) {
-      entry.mat.color.set(currentTheme.silhouetteActiveTint);
-      entry.mat.opacity = 0.08;
+      entry.mesh.visible = false;
     } else if (entry.highlighted) {
+      entry.mesh.visible = true;
       entry.mat.color.set(currentTheme.silhouetteActiveTint);
-      entry.mat.opacity = 0.78;
+      entry.mat.opacity = 0.84;
+      if (entry.borderMat) entry.borderMat.opacity = 1.0;
     } else {
+      entry.mesh.visible = true;
       entry.mat.color.set(currentTheme.silhouetteTint);
-      entry.mat.opacity = entry.kind === 'rug' ? 0.32 : 0.38;
+      entry.mat.opacity =
+        entry.kind === 'rug' ? 0.34 : entry.overlapsRug ? 0.58 : 0.4;
+      if (entry.borderMat) {
+        entry.borderMat.opacity = entry.overlapsRug ? 0.92 : 0.52;
+      }
     }
   };
 
